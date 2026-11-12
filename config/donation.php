@@ -50,7 +50,7 @@ return [
     'currency' => env('DONATION_CURRENCY') ?: 'cad',
 
     'amounts' => [
-        'min' => (float) (env('DONATION_MIN_AMOUNT') ?: 5),
+        'min' => (float) (env('DONATION_MIN_AMOUNT') ?: 0),
         'max' => (float) (env('DONATION_MAX_AMOUNT') ?: 10000),
     ],
 

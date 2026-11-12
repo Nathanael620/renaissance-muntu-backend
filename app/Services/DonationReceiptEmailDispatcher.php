@@ -30,13 +30,12 @@ class DonationReceiptEmailDispatcher
                 'donation_id' => $donation->id,
             ]);
         } catch (QueryException $exception) {
-            $outbox = ReceiptEmailOutbox::query()
-                ->where('donation_id', $donation->id)
-                ->first();
+            Log::warning('Table receipt_email_outbox inaccessible, réception ignorée pour ce don.', [
+                'donation_id' => $donation->id,
+                'exception_code' => $exception->getCode(),
+            ]);
 
-            if (! $outbox) {
-                throw $exception;
-            }
+            return null;
         }
 
         if ($donation->receipt()->whereNotNull('email_sent_at')->exists()

@@ -23,8 +23,14 @@ class StripeWebhookController extends Controller
         $signature = $request->header('Stripe-Signature');
         $secret = config('services.stripe.webhook_secret');
 
-        if (blank($secret) || blank($signature)) {
-            Log::warning('Webhook Stripe rejeté : signature ou secret absent.');
+        if (blank($secret)) {
+            Log::warning('Webhook Stripe rejeté : STRIPE_WEBHOOK_SECRET non configuré.');
+
+            return response()->json(['received' => false], 400);
+        }
+
+        if (blank($signature)) {
+            Log::warning('Webhook Stripe rejeté : en-tête Stripe-Signature absent.');
 
             return response()->json(['received' => false], 400);
         }
@@ -68,9 +74,16 @@ class StripeWebhookController extends Controller
             $result = $this->completeDonation($event, $session);
 
             if (in_array($result['status'], ['completed', 'already_processed'], true)) {
-                $receiptEmailDispatcher->dispatchForDonation(
-                    Donation::query()->findOrFail($result['donation_id'])
-                );
+                try {
+                    $receiptEmailDispatcher->dispatchForDonation(
+                        Donation::query()->findOrFail($result['donation_id'])
+                    );
+                } catch (Throwable $exception) {
+                    Log::error('Échec de l’envoi du reçu après paiement Stripe.', [
+                        'donation_id' => $result['donation_id'],
+                        'exception' => $exception::class,
+                    ]);
+                }
 
                 return response()->json([
                     'received' => true,
