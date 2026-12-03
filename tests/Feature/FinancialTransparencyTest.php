@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\Donation;
+use App\Models\DonorAccessSession;
+use App\Services\DonorAccessService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -10,7 +12,7 @@ class FinancialTransparencyTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_public_summary_only_counts_completed_donations(): void
+    public function test_authenticated_donor_summary_only_counts_completed_donations(): void
     {
         Donation::factory()->completed()->create([
             'amount' => 100.00,
@@ -28,6 +30,9 @@ class FinancialTransparencyTest extends TestCase
             'amount' => 999.00,
             'currency' => 'cad',
         ]);
+        $this->authenticateDonor(
+            Donation::query()->where('donor_email', 'private@example.test')->firstOrFail()
+        );
 
         $response = $this->getJson('/api/financial-transparency');
 
@@ -41,10 +46,11 @@ class FinancialTransparencyTest extends TestCase
             ->assertJsonMissingPath('stripe_session_id');
     }
 
-    public function test_public_summary_does_not_add_different_currencies(): void
+    public function test_authenticated_donor_summary_does_not_add_different_currencies(): void
     {
         Donation::factory()->completed()->create(['amount' => 100.00, 'currency' => 'cad']);
         Donation::factory()->completed()->create(['amount' => 75.00, 'currency' => 'usd']);
+        $this->authenticateDonor(Donation::query()->where('currency', 'cad')->firstOrFail());
 
         $response = $this->getJson('/api/financial-transparency');
 
@@ -56,9 +62,9 @@ class FinancialTransparencyTest extends TestCase
             ->assertJsonPath('transaction_count', 2);
     }
 
-    public function test_public_transaction_journal_is_paginated_and_exposes_no_private_data(): void
+    public function test_authenticated_donor_transaction_journal_is_paginated_and_exposes_no_private_data(): void
     {
-        Donation::factory()->completed()->count(3)->sequence(
+        $donations = Donation::factory()->completed()->count(3)->sequence(
             ['amount' => 10.00, 'completed_at' => '2026-09-10 12:00:00'],
             ['amount' => 20.00, 'completed_at' => '2026-09-11 12:00:00'],
             [
@@ -78,6 +84,7 @@ class FinancialTransparencyTest extends TestCase
             'donor_postal_code' => 'A1A 1A1',
             'donor_country' => 'Example Country',
         ]);
+        $this->authenticateDonor($donations->first());
 
         $response = $this->getJson('/api/financial-transparency/transactions?filter=all&per_page=2');
 
@@ -104,9 +111,10 @@ class FinancialTransparencyTest extends TestCase
         );
     }
 
-    public function test_expense_filter_returns_no_public_expenses(): void
+    public function test_authenticated_donor_expense_filter_returns_no_expenses(): void
     {
-        Donation::factory()->completed()->create(['amount' => 25.00]);
+        $donation = Donation::factory()->completed()->create(['amount' => 25.00]);
+        $this->authenticateDonor($donation);
 
         $this->getJson('/api/financial-transparency/transactions?filter=expense')
             ->assertOk()
@@ -117,17 +125,28 @@ class FinancialTransparencyTest extends TestCase
             ->assertJsonCount(1, 'data');
     }
 
-    public function test_summary_is_empty_when_there_are_no_completed_donations(): void
+    public function test_summary_is_refused_when_the_donor_loses_all_completed_donations(): void
     {
+        $donation = Donation::factory()->completed()->create();
+        $this->authenticateDonor($donation);
+        $donation->update(['status' => 'refunded']);
+
         $this->getJson('/api/financial-transparency')
-            ->assertOk()
-            ->assertJsonPath('total_revenues', 0)
-            ->assertJsonPath('total_expenses', 0)
-            ->assertJsonPath('balance', 0)
-            ->assertJsonPath('transaction_count', 0)
-            ->assertJsonPath('last_updated', null)
-            ->assertJsonCount(0, 'chart_data')
-            ->assertJsonCount(0, 'currencies')
-            ->assertJsonCount(0, 'total_revenues_by_currency');
+            ->assertUnauthorized();
+    }
+
+    private function authenticateDonor(Donation $donation): void
+    {
+        $token = str_repeat('a', 64);
+        DonorAccessSession::query()->create([
+            'donation_id' => $donation->id,
+            'token_hash' => hash('sha256', $token),
+            'expires_at' => now()->addDays(DonorAccessService::SESSION_LIFETIME_DAYS),
+        ]);
+
+        config(['sanctum.stateful' => ['localhost:5173']]);
+        $this->withHeader('Origin', 'http://localhost:5173')
+            ->withCredentials()
+            ->withCookie(DonorAccessService::COOKIE_NAME, $token);
     }
 }

@@ -40,6 +40,14 @@
         Thank you for your support.
     </p>
 
+    @if ($donorAccessUrl)
+        <p>
+            Vous pouvez consulter la section Transparence financière grâce à votre lien d’accès personnel :
+            <a href="{{ $donorAccessUrl }}">Accéder à la transparence financière</a>.
+            Ce lien est à usage unique et expire dans 24 heures.
+        </p>
+    @endif
+
     <div class="footer">
         Le reçu officiel est fourni en pièce jointe au format PDF. / The official receipt is attached as a PDF document.
     </div>

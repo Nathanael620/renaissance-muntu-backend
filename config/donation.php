@@ -58,6 +58,8 @@ return [
     // pages. Used to build Stripe Checkout redirect URLs (never hard-coded).
     'frontend_url' => env('FRONTEND_URL'),
 
+    'donor_access_frontend_url' => env('DONOR_ACCESS_FRONTEND_URL'),
+
     /*
     |--------------------------------------------------------------------------
     | Receipt Numbering

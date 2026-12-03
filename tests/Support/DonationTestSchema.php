@@ -74,5 +74,29 @@ class DonationTestSchema
             $table->index(['status', 'available_at']);
             $table->index(['status', 'reserved_at']);
         });
+
+        Schema::connection('sqlite')->create('donor_access_links', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('donation_id')->constrained()->cascadeOnDelete();
+            $table->string('token_hash', 64)->unique();
+            $table->timestamp('expires_at');
+            $table->timestamp('consumed_at')->nullable();
+            $table->timestamp('revoked_at')->nullable();
+            $table->timestamps();
+            $table->index(['donation_id', 'expires_at']);
+            $table->index(['donation_id', 'consumed_at', 'revoked_at']);
+        });
+
+        Schema::connection('sqlite')->create('donor_access_sessions', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('donation_id')->constrained()->cascadeOnDelete();
+            $table->string('token_hash', 64)->unique();
+            $table->timestamp('expires_at');
+            $table->timestamp('revoked_at')->nullable();
+            $table->timestamp('last_used_at')->nullable();
+            $table->timestamps();
+            $table->index(['donation_id', 'expires_at']);
+            $table->index(['expires_at', 'revoked_at']);
+        });
     }
 }

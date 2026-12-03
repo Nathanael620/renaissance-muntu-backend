@@ -10,6 +10,8 @@ use App\Http\Controllers\Api\Admin\AdminPartnershipController;
 use App\Http\Controllers\Api\Admin\AdminProfileController;
 use App\Http\Controllers\Api\DonationController;
 use App\Http\Controllers\Api\DonationStatusController;
+use App\Http\Controllers\Api\DonorAccessController;
+use App\Http\Controllers\Api\FinancialTransparencyController;
 use App\Http\Controllers\Api\StripeWebhookController;
 use App\Http\Controllers\ContactController;
 use App\Http\Controllers\PartnershipRequestController;
@@ -31,6 +33,18 @@ Route::get('/donations/status/{sessionId}', DonationStatusController::class)
     ->middleware('throttle:donation-status');
 
 Route::post('/stripe/webhook', [StripeWebhookController::class, 'handle']);
+
+Route::post('/donor-access/request', [DonorAccessController::class, 'requestLink'])
+    ->middleware('throttle:donor-access-request');
+Route::post('/donor-access/consume', [DonorAccessController::class, 'consume'])
+    ->middleware('throttle:donor-access-consume');
+Route::get('/donor-access/status', [DonorAccessController::class, 'status']);
+Route::post('/donor-access/logout', [DonorAccessController::class, 'logout']);
+
+Route::middleware('donor.access')->group(function () {
+    Route::get('/financial-transparency', [FinancialTransparencyController::class, 'summary']);
+    Route::get('/financial-transparency/transactions', [FinancialTransparencyController::class, 'transactions']);
+});
 
 Route::get('/resources', function (Request $request) {
     return LibraryResource::query()

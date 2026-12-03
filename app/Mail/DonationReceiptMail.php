@@ -5,10 +5,10 @@ namespace App\Mail;
 use App\Models\Donation;
 use App\Models\Receipt;
 use Illuminate\Bus\Queueable;
+use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
-use Illuminate\Mail\Mailable;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Storage;
 
@@ -19,8 +19,8 @@ class DonationReceiptMail extends Mailable
     public function __construct(
         public Donation $donation,
         public Receipt $receipt,
-    ) {
-    }
+        public ?string $donorAccessUrl = null,
+    ) {}
 
     public function envelope(): Envelope
     {
@@ -36,6 +36,7 @@ class DonationReceiptMail extends Mailable
             with: [
                 'donation' => $this->donation,
                 'receipt' => $this->receipt,
+                'donorAccessUrl' => $this->donorAccessUrl,
             ],
         );
     }

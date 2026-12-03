@@ -48,5 +48,18 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perMinute(30)->by('admin-login-ip:'.$request->ip()),
             ];
         });
+
+        RateLimiter::for('donor-access-request', function (Request $request) {
+            $email = mb_strtolower(trim((string) $request->input('email')));
+
+            return [
+                Limit::perMinute(3)->by('donor-access-ip:'.$request->ip()),
+                Limit::perHour(3)->by('donor-access-email:'.hash('sha256', $email)),
+            ];
+        });
+
+        RateLimiter::for('donor-access-consume', function (Request $request) {
+            return Limit::perMinute(10)->by('donor-access-consume:'.$request->ip());
+        });
     }
 }

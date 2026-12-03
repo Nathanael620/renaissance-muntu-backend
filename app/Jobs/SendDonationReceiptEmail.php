@@ -8,6 +8,7 @@ use App\Models\Receipt;
 use App\Models\ReceiptEmailOutbox;
 use App\Services\DonationReceiptEmailDispatcher;
 use App\Services\DonationReceiptService;
+use App\Services\DonorAccessService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -39,7 +40,8 @@ class SendDonationReceiptEmail implements ShouldQueue
 
     public function handle(
         DonationReceiptService $receiptService,
-        DonationReceiptEmailDispatcher $receiptEmailDispatcher
+        DonationReceiptEmailDispatcher $receiptEmailDispatcher,
+        ?DonorAccessService $donorAccessService = null
     ): void {
         if (! $this->usesOutbox) {
             $receipt = Receipt::query()->with('donation')->find($this->receiptId);
@@ -87,8 +89,20 @@ class SendDonationReceiptEmail implements ShouldQueue
                 throw new RuntimeException('Receipt PDF is unavailable.');
             }
 
+            $donorAccessUrl = null;
+            try {
+                $accessService = $donorAccessService ?? app(DonorAccessService::class);
+                $accessService->assertMailTransportDoesNotLog();
+                $donorAccessUrl = $accessService->issueLink($donation)['url'];
+            } catch (Throwable $exception) {
+                Log::error('La création du lien d’accès donateur a échoué.', [
+                    'donation_id' => $donation->id,
+                    'exception' => $exception::class,
+                ]);
+            }
+
             Mail::to($donation->donor_email)->send(
-                new DonationReceiptMail($donation, $receipt)
+                new DonationReceiptMail($donation, $receipt, $donorAccessUrl)
             );
 
             $this->markSent($claim['claim_token'], $receipt);

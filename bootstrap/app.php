@@ -33,6 +33,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
     $middleware->alias([
         'admin.permission' => \App\Http\Middleware\EnsureAdminPermission::class,
+        'donor.access' => \App\Http\Middleware\EnsureDonorAccess::class,
     ]);
 })
 

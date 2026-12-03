@@ -6,7 +6,10 @@ use App\Jobs\SendDonationReceiptEmail;
 use App\Mail\DonationReceiptMail;
 use App\Models\Donation;
 use App\Models\Receipt;
+use App\Models\ReceiptEmailOutbox;
+use App\Services\DonationReceiptEmailDispatcher;
 use App\Services\DonationReceiptService;
+use App\Services\DonorAccessService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\Mailer;
 use Illuminate\Support\Facades\Mail;
@@ -33,10 +36,28 @@ class DonationReceiptEmailTest extends TestCase
             'donation.receipt_number_prefix' => 'MNT-2026-',
             'donation.receipt.number_prefix' => 'MNT-2026-',
             'donation.organization.authorized_signatory' => 'Signataire confirmé',
+            'donation.frontend_url' => 'https://frontend.example.test',
+            'donation.donor_access_frontend_url' => 'https://frontend.example.test',
             'services.stripe.webhook_secret' => 'whsec_test_secret',
         ]);
 
         $this->receiptService = app(DonationReceiptService::class);
+    }
+
+    private function deliverReceipt(Receipt $receipt): void
+    {
+        $outbox = ReceiptEmailOutbox::query()->create([
+            'donation_id' => $receipt->donation_id,
+            'status' => ReceiptEmailOutbox::STATUS_QUEUED,
+            'queued_at' => now(),
+            'reserved_at' => now(),
+        ]);
+
+        (new SendDonationReceiptEmail($outbox->id, true))->handle(
+            $this->receiptService,
+            app(DonationReceiptEmailDispatcher::class),
+            app(DonorAccessService::class)
+        );
     }
 
     public function test_completed_donation_receipt_is_sent_to_the_donor(): void
@@ -44,12 +65,27 @@ class DonationReceiptEmailTest extends TestCase
         $donation = $this->completedDonation();
         $receipt = $this->receiptService->generate($donation);
 
-        (new SendDonationReceiptEmail($receipt->id))->handle();
+        $this->deliverReceipt($receipt);
 
         Mail::assertSent(DonationReceiptMail::class, function (DonationReceiptMail $mail) use ($donation, $receipt): bool {
             return $mail->hasTo($donation->donor_email)
-                && $mail->receipt->id === $receipt->id;
+                && $mail->receipt->id === $receipt->id
+                && $mail->donorAccessUrl !== null;
         });
+        $this->assertNotNull($receipt->refresh()->email_sent_at);
+        $this->assertDatabaseCount('donor_access_links', 1);
+    }
+
+    public function test_receipt_delivery_does_not_log_or_include_access_token_when_log_mailer_is_configured(): void
+    {
+        config(['mail.default' => 'log']);
+        $donation = $this->completedDonation();
+        $receipt = $this->receiptService->generate($donation);
+
+        $this->deliverReceipt($receipt);
+
+        Mail::assertSent(DonationReceiptMail::class, fn (DonationReceiptMail $mail): bool => $mail->donorAccessUrl === null);
+        $this->assertDatabaseCount('donor_access_links', 0);
         $this->assertNotNull($receipt->refresh()->email_sent_at);
     }
 
@@ -58,7 +94,7 @@ class DonationReceiptEmailTest extends TestCase
         $donation = Donation::factory()->create(['status' => 'pending']);
         $receipt = Receipt::factory()->create(['donation_id' => $donation->id]);
 
-        (new SendDonationReceiptEmail($receipt->id))->handle();
+        $this->deliverReceipt($receipt);
 
         Mail::assertNothingSent();
         $this->assertNull($receipt->refresh()->email_sent_at);
@@ -69,7 +105,7 @@ class DonationReceiptEmailTest extends TestCase
         $donation = Donation::factory()->create(['status' => 'failed']);
         $receipt = Receipt::factory()->create(['donation_id' => $donation->id]);
 
-        (new SendDonationReceiptEmail($receipt->id))->handle();
+        $this->deliverReceipt($receipt);
 
         Mail::assertNothingSent();
     }
@@ -78,7 +114,11 @@ class DonationReceiptEmailTest extends TestCase
     {
         $job = new SendDonationReceiptEmail(999999);
 
-        $job->handle();
+        $job->handle(
+            $this->receiptService,
+            app(DonationReceiptEmailDispatcher::class),
+            app(DonorAccessService::class)
+        );
 
         Mail::assertNothingSent();
     }
@@ -91,10 +131,16 @@ class DonationReceiptEmailTest extends TestCase
             'file_path' => 'receipts/missing.pdf',
         ]);
 
-        (new SendDonationReceiptEmail($receipt->id))->handle();
+        try {
+            $this->deliverReceipt($receipt);
+            $this->fail('A missing receipt PDF should fail delivery.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Receipt email processing failed.', $exception->getMessage());
+        }
 
         Mail::assertNothingSent();
         $this->assertNull($receipt->refresh()->email_sent_at);
+        $this->assertSame(ReceiptEmailOutbox::STATUS_PENDING, ReceiptEmailOutbox::query()->sole()->status);
     }
 
     public function test_mailable_has_the_private_pdf_attachment(): void
@@ -126,8 +172,7 @@ class DonationReceiptEmailTest extends TestCase
     {
         $job = new SendDonationReceiptEmail(123);
 
-        $this->assertSame(3, $job->tries);
-        $this->assertSame([60, 300, 900], $job->backoff);
+        $this->assertSame(1, $job->tries);
         $this->assertSame(120, $job->timeout);
     }
 
@@ -141,19 +186,20 @@ class DonationReceiptEmailTest extends TestCase
         Mail::swap($mailer);
 
         try {
-            (new SendDonationReceiptEmail($receipt->id))->handle();
+            $this->deliverReceipt($receipt);
             $this->fail('The mail transport failure should be rethrown.');
         } catch (RuntimeException $exception) {
-            $this->assertSame('SMTP unavailable', $exception->getMessage());
+            $this->assertSame('Receipt email processing failed.', $exception->getMessage());
         }
 
         $this->assertSame('completed', $donation->refresh()->status);
         $this->assertNull($receipt->refresh()->email_sent_at);
+        $this->assertSame(ReceiptEmailOutbox::STATUS_PENDING, ReceiptEmailOutbox::query()->sole()->status);
     }
 
     public function test_repeated_webhook_dispatches_only_one_receipt_email_job(): void
     {
-        Queue::fake();
+        Queue::fake([SendDonationReceiptEmail::class]);
         $donation = $this->completedDonation([
             'stripe_session_id' => 'cs_test_webhook_123',
         ]);
@@ -168,7 +214,10 @@ class DonationReceiptEmailTest extends TestCase
         $this->call('POST', '/api/stripe/webhook', [], [], [], $headers, $body)->assertOk();
 
         Queue::assertPushed(SendDonationReceiptEmail::class, 1);
-        $this->assertNotNull($donation->refresh()->receipt?->email_queued_at);
+        $this->assertSame(
+            ReceiptEmailOutbox::STATUS_QUEUED,
+            ReceiptEmailOutbox::query()->where('donation_id', $donation->id)->sole()->status
+        );
     }
 
     private function completedDonation(array $attributes = []): Donation
@@ -196,6 +245,8 @@ class DonationReceiptEmailTest extends TestCase
                 'object' => [
                     'id' => $donation->stripe_session_id,
                     'object' => 'checkout.session',
+                    'mode' => 'payment',
+                    'status' => 'complete',
                     'payment_status' => 'paid',
                     'amount_total' => 2500,
                     'currency' => 'cad',
